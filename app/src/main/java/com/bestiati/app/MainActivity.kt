@@ -621,73 +621,69 @@ private fun generateAiAvatar(key: String, prompt: String): Pair<Bitmap?, String>
         Pair(null, "خطأ في توليد المجسم: ${e.localizedMessage}")
     }
 }
-private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): String {
-    if (key.isEmpty()) return "الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً."
-    val client = OkHttpClient()
-    val baseUrl = listOf("https://", "generativelanguage", ".googleapis.com", "/v1beta/").joinToString("")
 
-    val availableModels = mutableListOf<String>()
-    try {
-        val listReq = Request.Builder().url("${baseUrl}models?key=$key").get().build()
-        client.newCall(listReq).execute().use { res ->
-            if (res.isSuccessful) {
-                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("models")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        val m = arr.getJSONObject(i)
-                        val name = m.optString("name").removePrefix("models/")
-                        val methods = m.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
-                        if (methods.contains("generateContent") && (name.contains("flash") || name.contains("gemma") || name.contains("pro"))) {
-                            availableModels.add(name)
+private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): String {
+    val client = OkHttpClient()
+    val systemPrompt = "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt"
+
+    if (key.isNotEmpty()) {
+        val baseUrl = listOf("https://", "generativelanguage", ".googleapis.com", "/v1beta/").joinToString("")
+        val availableModels = mutableListOf<String>()
+        try {
+            val listReq = Request.Builder().url("${baseUrl}models?key=$key").get().build()
+            client.newCall(listReq).execute().use { res ->
+                if (res.isSuccessful) {
+                    val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("models")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val name = arr.getJSONObject(i).optString("name").removePrefix("models/")
+                            val methods = arr.getJSONObject(i).optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                            if (methods.contains("generateContent") && (name.contains("gemini") || name.contains("gemma"))) {
+                                availableModels.add(name)
+                            }
                         }
                     }
                 }
             }
+        } catch (_: Exception) {}
+
+        val partsArray = JSONArray().put(JSONObject().put("text", systemPrompt))
+        if (image != null) {
+            val stream = java.io.ByteArrayOutputStream()
+            image.compress(Bitmap.CompressFormat.PNG, 90, stream)
+            val imgB64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+            partsArray.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", imgB64)))
         }
-    } catch (_: Exception) {}
 
-    if (availableModels.isEmpty()) {
-        availableModels.addAll(listOf("gemini-2.5-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"))
-    }
-    availableModels.sortBy { if (it.contains("flash-lite")) 0 else if (it.contains("flash")) 1 else if (it.contains("gemma")) 2 else 3 }
-
-    val partsArray = JSONArray().put(
-        JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt")
-    )
-    if (image != null) {
-        val stream = java.io.ByteArrayOutputStream()
-        image.compress(Bitmap.CompressFormat.PNG, 90, stream)
-        val imgB64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
-        partsArray.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", imgB64)))
-    }
-
-    var lastError = ""
-    for (model in availableModels) {
-        try {
-            val json = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", partsArray)))
-            if (model.startsWith("gemini")) {
-                json.put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
-            }
-            val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val request = Request.Builder().url("${baseUrl}models/$model:generateContent?key=$key").post(body).build()
-
-            client.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (response.isSuccessful) {
-                    val reply = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
-                        ?.optJSONObject("content")?.optJSONArray("parts")
-                        ?.optJSONObject(0)?.optString("text")
-                    if (!reply.isNullOrBlank()) return reply
-                } else {
-                    val errMsg = try { JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw } catch (_: Exception) { raw }
-                    lastError = "($model - ${response.code}): $errMsg"
+        for (model in availableModels.take(4)) {
+            try {
+                val json = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", partsArray)))
+                val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                val request = Request.Builder().url("${baseUrl}models/$model:generateContent?key=$key").post(body).build()
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val reply = JSONObject(response.body?.string().orEmpty())
+                            .optJSONArray("candidates")?.optJSONObject(0)
+                            ?.optJSONObject("content")?.optJSONArray("parts")
+                            ?.optJSONObject(0)?.optString("text")
+                        if (!reply.isNullOrBlank()) return reply
+                    }
                 }
-            }
-        } catch (e: Exception) {
-            lastError = "تعذر الاتصال: ${e.localizedMessage}"
+            } catch (_: Exception) {}
         }
     }
-    return lastError.ifEmpty { "لم يصل رد من النماذج المتاحة حالياً." }
+
+    return try {
+        val encoded = java.net.URLEncoder.encode(systemPrompt, "UTF-8")
+        val freeUrl = listOf("https://", "text.pollinations", ".ai/", encoded).joinToString("")
+        val req = Request.Builder().url(freeUrl).get().build()
+        client.newCall(req).execute().use { res ->
+            val text = res.body?.string().orEmpty().trim()
+            if (res.isSuccessful && text.isNotEmpty()) text else "تعذر الوصول للخدمة المجانية حالياً."
+        }
+    } catch (e: Exception) {
+        "تعذر الاتصال بالإنترنت: ${e.localizedMessage}"
+    }
 }
 
 
