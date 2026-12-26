@@ -455,6 +455,150 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
         }
     }
 }
+class FloatingGigiService : Service() {
+    private var windowManager: WindowManager? = null
+    private var floatingContainer: FrameLayout? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startForegroundNotification()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        val metrics = resources.displayMetrics
+        val boxWidth = (metrics.widthPixels * 0.42).toInt()
+        val boxHeight = (metrics.heightPixels * 0.36).toInt()
+
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            cameraDistance = 9000 * metrics.density
+        }
+
+        val imageView = ImageView(this).apply {
+            val avatarFile = File(filesDir, "gigi_avatar.png")
+            if (avatarFile.exists()) {
+                setImageBitmap(BitmapFactory.decodeFile(avatarFile.absolutePath))
+            } else {
+                setImageResource(android.R.drawable.sym_def_app_icon)
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        }
+        container.addView(imageView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        ObjectAnimator.ofPropertyValuesHolder(
+            imageView,
+            PropertyValuesHolder.ofFloat(View.ROTATION_Y, -12f, 12f),
+            PropertyValuesHolder.ofFloat(View.ROTATION_X, -4f, 4f),
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, -14f, 14f),
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.96f, 1.04f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.96f, 1.04f)
+        ).apply {
+            duration = 2600
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+
+        val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            boxWidth, boxHeight,
+            layoutFlag,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 40
+            y = 200
+        }
+
+        val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val launchIntent = Intent(this@FloatingGigiService, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(launchIntent)
+                return true
+            }
+        })
+
+        container.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                gestureDetector.onTouchEvent(event)
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - initialTouchX
+                        val dy = event.rawY - initialTouchY
+                        params.x = initialX + dx.toInt()
+                        params.y = initialY + dy.toInt()
+                        imageView.rotationY = (dx / 12f).coerceIn(-25f, 25f)
+                        imageView.rotationX = (-dy / 12f).coerceIn(-25f, 25f)
+                        windowManager?.updateViewLayout(container, params)
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        floatingContainer = container
+        windowManager?.addView(container, params)
+    }
+
+    private fun startForegroundNotification() {
+        val channelId = "gigi_overlay_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(channelId, "GIGI 3D Floating", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        }
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+                .setContentTitle("GIGI 3D نشطة على الشاشة")
+                .setContentText("انقر مرتين على المجسم لفتح المحادثة")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setContentTitle("GIGI 3D")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .build()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, notification)
+        }
+    }
+
+    override fun onDestroy() {
+        floatingContainer?.let { windowManager?.removeView(it) }
+        super.onDestroy()
+    }
+}
 
 
 
