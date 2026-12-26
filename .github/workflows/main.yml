@@ -17,8 +17,15 @@ jobs:
 
     steps:
       - name: Get source code
-        uses: actions/checkout@v4
-
+      uses: actions/checkout@v4
+      - name: Prepare project structure
+        run: |
+          mkdir -p app/src/main/res/values
+          [ -f AndroidManifest.xml ] && cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+          [ -f strings.xml ] && cp strings.xml app/src/main/res/values/strings.xml
+          if ! grep -q "kotlin.plugin.compose" build.gradle.kts; then
+            sed -i 's/id("org.jetbrains.kotlin.android") version "\([^"]*\)" apply false/id("org.jetbrains.kotlin.android") version "\1" apply false\n    id("org.jetbrains.kotlin.plugin.compose") version "\1" apply false/' build.gradle.kts
+          fi
       - name: Install Java
         uses: actions/setup-java@v4
         with:
