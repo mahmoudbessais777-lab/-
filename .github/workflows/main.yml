@@ -28,7 +28,8 @@ jobs:
           if ! grep -q "kotlin.plugin.compose" build.gradle.kts; then
             sed -i 's/id("org.jetbrains.kotlin.android") version "\([^"]*\)" apply false/id("org.jetbrains.kotlin.android") version "\1" apply false\n    id("org.jetbrains.kotlin.plugin.compose") version "\1" apply false/' build.gradle.kts
           fi
-          find app -name "*.kt" -exec sed -i 's/gemini-1.5-flash/gemini-2.5-flash/g; s/gemini-pro/gemini-2.5-flash/g; s/gemini-1.5-pro/gemini-2.5-flash/g; s/gemini-2.0-flash/gemini-2.5-flash/g' {} +
+          sed -i 's|https://googleapis.com[^"]*|https://googleapis.com|g' app/src/main/java/com/bestiati/app/MainActivity.kt
+ 
 
       - name: Install Java
         uses: actions/setup-java@v4
