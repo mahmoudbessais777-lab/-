@@ -621,8 +621,8 @@ private fun generateAiAvatar(key: String, prompt: String): Pair<Bitmap?, String>
         Pair(null, "خطأ في توليد المجسم: ${e.localizedMessage}")
     }
 }
-private fun askGeminiSmart(key: String, prompt: String): Pair<String, String?> {
-    if (key.isEmpty()) return Pair("الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً.", null)
+private fun askGeminiSmart(key: String, prompt: String, extra: String = ""): String {
+    if (key.isEmpty()) return "الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً."
     return try {
         val client = OkHttpClient()
         val json = JSONObject()
@@ -630,7 +630,7 @@ private fun askGeminiSmart(key: String, prompt: String): Pair<String, String?> {
                 "contents", JSONArray().put(
                     JSONObject().put(
                         "parts", JSONArray().put(
-                            JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt")
+                            JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt $extra")
                         )
                     )
                 )
@@ -649,24 +649,21 @@ private fun askGeminiSmart(key: String, prompt: String): Pair<String, String?> {
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val errMsg = try { JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw } catch (_: Exception) { raw }
-                Pair("خطأ (${response.code}): $errMsg", null)
+                "خطأ (${response.code}): $errMsg"
             } else {
                 val cand = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
-                val replyText = cand?.optJSONObject("content")?.optJSONArray("parts")
+                cand?.optJSONObject("content")?.optJSONArray("parts")
                     ?.optJSONObject(0)?.optString("text") ?: "لم يصل رد واضح."
-                val webUrl = cand?.optJSONObject("groundingMetadata")
-                    ?.optJSONArray("groundingChunks")?.optJSONObject(0)
-                    ?.optJSONObject("web")?.optString("uri")
-                Pair(replyText, if (webUrl.isNullOrBlank()) null else webUrl)
             }
         }
     } catch (e: Exception) {
-        Pair("تعذر الاتصال: ${e.localizedMessage}", null)
+        "تعذر الاتصال: ${e.localizedMessage}"
     }
 }
-private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String, command: String): Pair<String, String?> {
+
+private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String, command: String): String {
     if (geminiKey.isEmpty() || ghToken.isEmpty() || !repo.contains("/")) {
-        return Pair("للتطوير الذاتي، أدخل Gemini API Key و GitHub Token واسم المستودع (user/repo) في الإعدادات أولاً.", null)
+        return "للتطوير الذاتي، أدخل Gemini API Key و GitHub Token واسم المستودع (user/repo) في الإعدادات أولاً."
     }
     return try {
         val client = OkHttpClient()
@@ -683,7 +680,7 @@ private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String
         var currentCode = ""
         client.newCall(getReq).execute().use { res ->
             val raw = res.body?.string().orEmpty()
-            if (!res.isSuccessful) return Pair("تعذر قراءة الملف من GitHub (${res.code}).", null)
+            if (!res.isSuccessful) return "تعذر قراءة الملف من GitHub (${res.code})."
             val obj = JSONObject(raw)
             sha = obj.getString("sha")
             val b64 = obj.getString("content").replace("\n", "")
@@ -691,11 +688,11 @@ private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String
         }
 
         val aiPrompt = "You are an expert Android Kotlin developer. Modify this MainActivity.kt according to: '$command'. Return ONLY valid Kotlin code without markdown:\n\n$currentCode"
-        val newCodeRaw = askGeminiSmart(geminiKey, aiPrompt).first
+        val newCodeRaw = askGeminiSmart(geminiKey, aiPrompt)
         val ticks = "`".repeat(3)
         val cleanCode = newCodeRaw.removePrefix(ticks + "kotlin").removePrefix(ticks).removeSuffix(ticks).trim()
         if (!cleanCode.contains("package com.bestiati.app")) {
-            return Pair("لم يتمكن الذكاء الاصطناعي من توليد كود صالح.", null)
+            return "لم يتمكن الذكاء الاصطناعي من توليد كود صالح."
         }
 
         val encodedNew = Base64.encodeToString(cleanCode.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
@@ -713,15 +710,12 @@ private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String
 
         client.newCall(putReq).execute().use { res ->
             if (res.isSuccessful) {
-                Pair("تم تحديث الكود في GitHub بنجاح! بدأ بناء النسخة الجديدة تلقائياً.", null)
+                "تم تحديث الكود في GitHub بنجاح! بدأ بناء النسخة الجديدة تلقائياً."
             } else {
-                Pair("فشل رفع التعديل إلى GitHub (${res.code}).", null)
+                "فشل رفع التعديل إلى GitHub (${res.code})."
             }
         }
     } catch (e: Exception) {
-        Pair("خطأ أثناء التطوير الذاتي: ${e.localizedMessage}", null)
+        "خطأ أثناء التطوير الذاتي: ${e.localizedMessage}"
     }
 }
-
-
-
