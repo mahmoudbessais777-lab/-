@@ -29,7 +29,6 @@ jobs:
             sed -i 's/id("org.jetbrains.kotlin.android") version "\([^"]*\)" apply false/id("org.jetbrains.kotlin.android") version "\1" apply false\n    id("org.jetbrains.kotlin.plugin.compose") version "\1" apply false/' build.gradle.kts
           fi
           python3 -c 'p="app/src/main/AndroidManifest.xml"; s=open(p).read(); import re; ns="http"+"://"+"schemas"+".android"+".com"+"/apk/res/android"; open(p,"w").write(re.sub(r"xmlns:android=\"[^\"]*\"", "xmlns:android=\""+ns+"\"", s))'
-          sed -i 's/gemini-3.5-flash-lite/gemini-2.0-flash/g' app/src/main/java/com/bestiati/app/MainActivity.kt
 
 
 
