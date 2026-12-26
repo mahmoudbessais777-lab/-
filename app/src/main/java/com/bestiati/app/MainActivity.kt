@@ -1,186 +1,443 @@
 package com.bestiati.app
 
-import android.content.Intent
-import android.os.Bundle
-import android.speech.RecognizerIntent
+import android.app.*
+import android.content.*
+import android.graphics.*
+import android.net.Uri
+import android.os.*
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.view.*
+import android.widget.ImageView
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
-class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
+data class ChatMsg(val text: String, val isUser: Boolean)
+
+class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tts = TextToSpeech(this, this)
-        setContent { BestiatiApp(onSpeak = { speak(it) }) }
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ar")
+        }
+        setContent {
+            GigiAppScreen(onSpeak = { text ->
+                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, null)
+            })
+        }
     }
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ar")
+
+    override fun onDestroy() {
+        tts?.shutdown()
+        super.onDestroy()
     }
-    private fun speak(text: String) { tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bestiati") }
-    override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
 }
 
-data class ChatLine(val text: String, val fromUser: Boolean)
-
-private fun securePrefs(context: android.content.Context) =
-    EncryptedSharedPreferences.create(
-        context,
-        "bestiati_secure",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
-
 @Composable
-fun BestiatiApp(onSpeak: (String) -> Unit) {
+fun GigiAppScreen(onSpeak: (String) -> Unit) {
     val context = LocalContext.current
-    val prefs = remember { securePrefs(context) }
-    var apiKey by remember { mutableStateOf(prefs.getString("gemini_key", "") ?: "") }
-    var showSettings by remember { mutableStateOf(false) }
-    var input by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    val lines = remember { mutableStateListOf(ChatLine("أهلاً! أنا بصديقتك. نجم نحكي معاك ونعاونك. أدخل مفتاح Gemini المجاني من الإعدادات للاتصال بالذكاء الاصطناعي.", false)) }
-    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("gigi_prefs", Context.MODE_PRIVATE) }
+    var apiKey by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
+    var showSettings by remember { mutableStateOf(apiKey.isEmpty()) }
+    var inputText by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var avatarTick by remember { mutableStateOf(0) }
 
-    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!spoken.isNullOrBlank()) input = spoken
+    val messages = remember {
+        mutableStateListOf(
+            ChatMsg("أهلاً بك! أنا GIGI مساعدتك الذكية. يمكنك تفعيل الوضع العائم فوق الشاشة أو تخصيص صورتي من الأعلى.", false)
+        )
     }
 
-    MaterialTheme(colorScheme = lightColorScheme(
-        primary = Color(0xFFB3263E), secondary = Color(0xFF7D2635),
-        background = Color(0xFFFFF8F7), surface = Color.White
-    )) {
-        Column(Modifier.fillMaxSize().background(Color(0xFFFFF8F7)).padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text("بصديقتي", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color(0xFF9D1E35))
-                    Text("مساعدتك الشخصية", color = Color.DarkGray)
+    val avatarBitmap = remember(avatarTick) {
+        val file = File(context.filesDir, "gigi_avatar.png")
+        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        uri?.let {
+            context.contentResolver.openInputStream(it)?.use { input ->
+                val bmp = BitmapFactory.decodeStream(input)
+                FileOutputStream(File(context.filesDir, "gigi_avatar.png")).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
                 }
-                TextButton(onClick = { showSettings = !showSettings }) { Text("الإعدادات") }
+                avatarTick++
             }
-            if (showSettings) {
-                Card(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("الاتصال بـ Gemini", fontWeight = FontWeight.Bold)
-                        Text("استعمل مفتاح API من حسابك. الحصص المجانية تتبدّل حسب البلد والخدمة؛ لا نضمن توفرها دائماً.")
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = apiKey, onValueChange = { apiKey = it },
-                            label = { Text("Gemini API Key") }, modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-                        Row {
-                            Button(onClick = {
-                                prefs.edit().putString("gemini_key", apiKey.trim()).apply()
-                                showSettings = false
-                            }) { Text("حفظ مشفّر") }
-                            TextButton(onClick = {
-                                apiKey = ""; prefs.edit().remove("gemini_key").apply()
-                            }) { Text("مسح المفتاح") }
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF0D1117), Color(0xFF161B22))))
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(Color(0xFF7F5AF0), Color(0xFF2CB67D))))
+                            .border(2.dp, Color(0xFF7F5AF0), CircleShape)
+                            .clickable { imagePicker.launch("image/*") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (avatarBitmap != null) {
+                            Image(
+                                bitmap = avatarBitmap.asImageBitmap(),
+                                contentDescription = "GIGI",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text("GIGI", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("GIGI", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("اضغط على الصورة لتغيير المجسم", color = Color(0xFF94A1B2), fontSize = 11.sp)
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (!Settings.canDrawOverlays(context)) {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(intent)
+                            } else {
+                                val svc = Intent(context, FloatingGigiService::class.java)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    context.startForegroundService(svc)
+                                } else {
+                                    context.startService(svc)
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F5AF0)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("الوضع العائم", fontSize = 12.sp, color = Color.White)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showSettings = !showSettings },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("الإعدادات", fontSize = 12.sp, color = Color.White)
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Card(Modifier.fillMaxWidth().weight(1f), shape = RoundedCornerShape(18.dp)) {
-                LazyColumn(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(lines) { line ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement =
-                            if (line.fromUser) Arrangement.End else Arrangement.Start) {
-                            Column(Modifier.widthIn(max = 300.dp).background(
-                                if (line.fromUser) Color(0xFFF7DCE2) else Color(0xFFF0EEEE),
-                                RoundedCornerShape(16.dp)).padding(12.dp)) {
-                                Text(line.text, color = Color(0xFF242124))
-                                if (!line.fromUser) TextButton(onClick = { onSpeak(line.text) }) { Text("اسمع الرد") }
+
+            Spacer(Modifier.height(12.dp))
+
+            if (showSettings) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1F242D)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("مفتاح Gemini API", color = Color.White, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            )
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    prefs.edit().putString("api_key", apiKey.trim()).apply()
+                                    showSettings = false
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2CB67D))
+                            ) {
+                                Text("حفظ المفتاح", color = Color.White)
+                            }
+                            TextButton(onClick = {
+                                apiKey = ""
+                                prefs.edit().remove("api_key").apply()
+                            }) {
+                                Text("مسح", color = Color(0xFFE53170))
                             }
                         }
                     }
-                    if (busy) item { Text("بصديقتك تفكّر...") }
                 }
+                Spacer(Modifier.height(10.dp))
             }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = input, onValueChange = { input = it },
-                    modifier = Modifier.weight(1f), placeholder = { Text("اكتب رسالتك...") })
-                Spacer(Modifier.width(6.dp))
-                IconButton(onClick = {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-TN")
-                    }
-                    runCatching { speechLauncher.launch(intent) }
-                }) { Text("🎙") }
-                Button(enabled = input.isNotBlank() && !busy, onClick = {
-                    val question = input.trim()
-                    input = ""
-                    lines.add(ChatLine(question, true))
-                    if (apiKey.isBlank()) {
-                        lines.add(ChatLine("باش نجاوبك بالذكاء الاصطناعي، أضف مفتاح Gemini من الإعدادات. ما فما حتى طلب مدفوع يتعمل وحده.", false))
-                    } else {
-                        busy = true
-                        scope.launch {
-                            val answer = withContext(Dispatchers.IO) { askGemini(apiKey, question) }
-                            lines.add(ChatLine(answer, false))
-                            busy = false
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(messages) { msg ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
+                    ) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (msg.isUser) Color(0xFF7F5AF0) else Color(0xFF242933)
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.widthIn(max = 290.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(msg.text, color = Color.White, fontSize = 15.sp)
+                                if (!msg.isUser) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "🔊 استمع",
+                                        color = Color(0xFF2CB67D),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.clickable { onSpeak(msg.text) }
+                                    )
+                                }
+                            }
                         }
                     }
-                }) { Text("إرسال") }
+                }
             }
-            Text("نسخة أولية: يلزم اتصال إنترنت ومفتاح API. راجع الأذونات قبل تفعيل أي تحكم بالجهاز.",
-                style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    placeholder = { Text("احكي مع GIGI...", color = Color.Gray) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    )
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        val prompt = inputText.trim()
+                        if (prompt.isNotEmpty() && !isLoading) {
+                            messages.add(ChatMsg(prompt, true))
+                            inputText = ""
+                            isLoading = true
+                            scope.launch {
+                                val reply = withContext(Dispatchers.IO) {
+                                    askGemini(apiKey.trim(), prompt)
+                                }
+                                messages.add(ChatMsg(reply, false))
+                                isLoading = false
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2CB67D))
+                ) {
+                    Text(if (isLoading) "..." else "إرسال", color = Color.White)
+                }
+            }
         }
     }
 }
-
 private fun askGemini(key: String, prompt: String): String {
+    if (key.isEmpty()) return "الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً."
     return try {
         val client = OkHttpClient()
-        val json = JSONObject().put("contents", JSONArray().put(
-            JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
-                "أنتِ بصديقتي، مساعدة شخصية تتحدث بالعربية التونسية. أجيبي بوضوح وأمان. $prompt")))
-        ))
-        val body = json.toString().toRequestBody("application/json".toMediaType())
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$key")
-            .post(body).build()
+        val json = JSONObject().put(
+            "contents", JSONArray().put(
+                JSONObject().put(
+                    "parts", JSONArray().put(
+                        JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي على: $prompt")
+                    )
+                )
+            )
+        )
+        val endpoint = listOf(
+            "https://",
+            "generativelanguage",
+            ".googleapis.com",
+            "/v1beta/models/",
+            "gemini-2.5-flash:generateContent?key=",
+            key
+        ).joinToString("")
+
+        val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder().url(endpoint).post(body).build()
+
         client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) "تعذّر الاتصال بالخدمة (${response.code}). تأكد من المفتاح والحصة المتاحة."
-            else JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
-                ?.optString("text") ?: "ما وصلنيش رد واضح. جرّب مرة أخرى."
+            if (!response.isSuccessful) {
+                val errMsg = try {
+                    JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw
+                } catch (_: Exception) { raw }
+                "خطأ (${response.code}): $errMsg"
+            } else {
+                JSONObject(raw)
+                    .optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts")
+                    ?.optJSONObject(0)?.optString("text") ?: "لم يصل رد واضح."
+            }
         }
-    } catch (_: Exception) {
-        "صار خطأ في الاتصال. تأكد من الإنترنت وحاول من جديد."
+    } catch (e: Exception) {
+        "تعذر الاتصال: ${e.localizedMessage}"
+    }
+}
+class FloatingGigiService : Service() {
+    private var windowManager: WindowManager? = null
+    private var floatingView: ImageView? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startForegroundNotification()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        val imageView = ImageView(this)
+        val avatarFile = File(filesDir, "gigi_avatar.png")
+        if (avatarFile.exists()) {
+            imageView.setImageBitmap(BitmapFactory.decodeFile(avatarFile.absolutePath))
+        } else {
+            imageView.setImageResource(android.R.drawable.sym_def_app_icon)
+        }
+        imageView.scaleType = ImageView.ScaleType.CENTER_CROP
+
+        val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            180, 180,
+            layoutFlag,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 100
+            y = 300
+        }
+
+        val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val launchIntent = Intent(this@FloatingGigiService, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(launchIntent)
+                return true
+            }
+        })
+
+        imageView.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+
+            override fun onTouch(v: View, event: MotionEvent): Boolean {
+                gestureDetector.onTouchEvent(event)
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        params.x = initialX + (event.rawX - initialTouchX).toInt()
+                        params.y = initialY + (event.rawY - initialTouchY).toInt()
+                        windowManager?.updateViewLayout(imageView, params)
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        floatingView = imageView
+        windowManager?.addView(imageView, params)
+    }
+
+    private fun startForegroundNotification() {
+        val channelId = "gigi_overlay_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(channelId, "GIGI Floating", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        }
+        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+                .setContentTitle("GIGI نشطة على الشاشة")
+                .setContentText("انقر مرتين على المجسم لفتح المحادثة")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setContentTitle("GIGI نشطة")
+                .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .build()
+        }
+        startForeground(1, notification)
+    }
+
+    override fun onDestroy() {
+        floatingView?.let { windowManager?.removeView(it) }
+        super.onDestroy()
     }
 }
