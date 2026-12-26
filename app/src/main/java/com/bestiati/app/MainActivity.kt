@@ -623,8 +623,34 @@ private fun generateAiAvatar(key: String, prompt: String): Pair<Bitmap?, String>
 }
 private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): String {
     if (key.isEmpty()) return "الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً."
-    val models = listOf("gemini-3.8-flash", "gemini-3.8-flash-lite", "gemma-3-27b-it")
     val client = OkHttpClient()
+    val baseUrl = listOf("https://", "generativelanguage", ".googleapis.com", "/v1beta/").joinToString("")
+
+    val availableModels = mutableListOf<String>()
+    try {
+        val listReq = Request.Builder().url("${baseUrl}models?key=$key").get().build()
+        client.newCall(listReq).execute().use { res ->
+            if (res.isSuccessful) {
+                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("models")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val m = arr.getJSONObject(i)
+                        val name = m.optString("name").removePrefix("models/")
+                        val methods = m.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                        if (methods.contains("generateContent") && (name.contains("flash") || name.contains("gemma") || name.contains("pro"))) {
+                            availableModels.add(name)
+                        }
+                    }
+                }
+            }
+        }
+    } catch (_: Exception) {}
+
+    if (availableModels.isEmpty()) {
+        availableModels.addAll(listOf("gemini-2.5-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"))
+    }
+    availableModels.sortBy { if (it.contains("flash-lite")) 0 else if (it.contains("flash")) 1 else if (it.contains("gemma")) 2 else 3 }
+
     val partsArray = JSONArray().put(
         JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt")
     )
@@ -632,24 +658,18 @@ private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): 
         val stream = java.io.ByteArrayOutputStream()
         image.compress(Bitmap.CompressFormat.PNG, 90, stream)
         val imgB64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
-        partsArray.put(
-            JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", imgB64))
-        )
+        partsArray.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", imgB64)))
     }
 
     var lastError = ""
-    for (model in models) {
+    for (model in availableModels) {
         try {
             val json = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", partsArray)))
             if (model.startsWith("gemini")) {
                 json.put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
             }
-            val endpoint = listOf(
-                "https://", "generativelanguage", ".googleapis.com",
-                "/v1beta/models/", "$model:generateContent?key=", key
-            ).joinToString("")
             val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val request = Request.Builder().url(endpoint).post(body).build()
+            val request = Request.Builder().url("${baseUrl}models/$model:generateContent?key=$key").post(body).build()
 
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
@@ -660,7 +680,7 @@ private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): 
                     if (!reply.isNullOrBlank()) return reply
                 } else {
                     val errMsg = try { JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw } catch (_: Exception) { raw }
-                    lastError = "خطأ (${response.code}): $errMsg"
+                    lastError = "($model - ${response.code}): $errMsg"
                 }
             }
         } catch (e: Exception) {
@@ -669,6 +689,7 @@ private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): 
     }
     return lastError.ifEmpty { "لم يصل رد من النماذج المتاحة حالياً." }
 }
+
 
 
 private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String, command: String): String {
