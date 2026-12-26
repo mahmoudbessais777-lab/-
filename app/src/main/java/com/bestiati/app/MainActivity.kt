@@ -621,6 +621,107 @@ private fun generateAiAvatar(key: String, prompt: String): Pair<Bitmap?, String>
         Pair(null, "خطأ في توليد المجسم: ${e.localizedMessage}")
     }
 }
+private fun askGeminiSmart(key: String, prompt: String): Pair<String, String?> {
+    if (key.isEmpty()) return Pair("الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً.", null)
+    return try {
+        val client = OkHttpClient()
+        val json = JSONObject()
+            .put(
+                "contents", JSONArray().put(
+                    JSONObject().put(
+                        "parts", JSONArray().put(
+                            JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt")
+                        )
+                    )
+                )
+            )
+            .put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
+
+        val endpoint = listOf(
+            "https://", "generativelanguage", ".googleapis.com",
+            "/v1beta/models/", "gemini-3.5-flash-lite:generateContent?key=", key
+        ).joinToString("")
+
+        val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder().url(endpoint).post(body).build()
+
+        client.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val errMsg = try { JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw } catch (_: Exception) { raw }
+                Pair("خطأ (${response.code}): $errMsg", null)
+            } else {
+                val cand = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
+                val replyText = cand?.optJSONObject("content")?.optJSONArray("parts")
+                    ?.optJSONObject(0)?.optString("text") ?: "لم يصل رد واضح."
+                val webUrl = cand?.optJSONObject("groundingMetadata")
+                    ?.optJSONArray("groundingChunks")?.optJSONObject(0)
+                    ?.optJSONObject("web")?.optString("uri")
+                Pair(replyText, if (webUrl.isNullOrBlank()) null else webUrl)
+            }
+        }
+    } catch (e: Exception) {
+        Pair("تعذر الاتصال: ${e.localizedMessage}", null)
+    }
+}
+private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String, command: String): Pair<String, String?> {
+    if (geminiKey.isEmpty() || ghToken.isEmpty() || !repo.contains("/")) {
+        return Pair("للتطوير الذاتي، أدخل Gemini API Key و GitHub Token واسم المستودع (user/repo) في الإعدادات أولاً.", null)
+    }
+    return try {
+        val client = OkHttpClient()
+        val filePath = "app/src/main/java/com/bestiati/app/MainActivity.kt"
+        val ghApiUrl = listOf("https://", "api.github", ".com/repos/", repo, "/contents/", filePath).joinToString("")
+
+        val getReq = Request.Builder()
+            .url(ghApiUrl)
+            .header("Authorization", "Bearer $ghToken")
+            .header("Accept", "application/vnd.github+json")
+            .build()
+
+        var sha = ""
+        var currentCode = ""
+        client.newCall(getReq).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) return Pair("تعذر قراءة الملف من GitHub (${res.code}).", null)
+            val obj = JSONObject(raw)
+            sha = obj.getString("sha")
+            val b64 = obj.getString("content").replace("\n", "")
+            currentCode = String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
+        }
+
+        val aiPrompt = "You are an expert Android Kotlin developer. Modify this MainActivity.kt according to: '$command'. Return ONLY valid Kotlin code without markdown:\n\n$currentCode"
+        val newCodeRaw = askGeminiSmart(geminiKey, aiPrompt).first
+        val ticks = "`".repeat(3)
+        val cleanCode = newCodeRaw.removePrefix(ticks + "kotlin").removePrefix(ticks).removeSuffix(ticks).trim()
+        if (!cleanCode.contains("package com.bestiati.app")) {
+            return Pair("لم يتمكن الذكاء الاصطناعي من توليد كود صالح.", null)
+        }
+
+        val encodedNew = Base64.encodeToString(cleanCode.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val putJson = JSONObject()
+            .put("message", "Self-upgrade by GIGI: $command")
+            .put("content", encodedNew)
+            .put("sha", sha)
+
+        val putReq = Request.Builder()
+            .url(ghApiUrl)
+            .header("Authorization", "Bearer $ghToken")
+            .header("Accept", "application/vnd.github+json")
+            .put(putJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        client.newCall(putReq).execute().use { res ->
+            if (res.isSuccessful) {
+                Pair("تم تحديث الكود في GitHub بنجاح! بدأ بناء النسخة الجديدة تلقائياً.", null)
+            } else {
+                Pair("فشل رفع التعديل إلى GitHub (${res.code}).", null)
+            }
+        }
+    } catch (e: Exception) {
+        Pair("خطأ أثناء التطوير الذاتي: ${e.localizedMessage}", null)
+    }
+}
 
 
 
