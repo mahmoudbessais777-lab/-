@@ -623,50 +623,53 @@ private fun generateAiAvatar(key: String, prompt: String): Pair<Bitmap?, String>
 }
 private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): String {
     if (key.isEmpty()) return "الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً."
-    return try {
-        val client = OkHttpClient()
-        val partsArray = JSONArray().put(
-            JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt")
+    val models = listOf("gemini-3.8-flash", "gemini-3.8-flash-lite", "gemma-3-27b-it")
+    val client = OkHttpClient()
+    val partsArray = JSONArray().put(
+        JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt")
+    )
+    if (image != null) {
+        val stream = java.io.ByteArrayOutputStream()
+        image.compress(Bitmap.CompressFormat.PNG, 90, stream)
+        val imgB64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+        partsArray.put(
+            JSONObject().put("inline_data", JSONObject().put("mime_type", "image/png").put("data", imgB64))
         )
-        if (image != null) {
-            val stream = java.io.ByteArrayOutputStream()
-            image.compress(Bitmap.CompressFormat.PNG, 90, stream)
-            val imgB64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
-            partsArray.put(
-                JSONObject().put(
-                    "inline_data", JSONObject()
-                        .put("mime_type", "image/png")
-                        .put("data", imgB64)
-                )
-            )
-        }
-        val json = JSONObject()
-            .put("contents", JSONArray().put(JSONObject().put("parts", partsArray)))
-            .put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
-
-        val endpoint = listOf(
-            "https://", "generativelanguage", ".googleapis.com",
-            "/v1beta/models/", "gemini-3.5-flash-lite:generateContent?key=", key
-        ).joinToString("")
-
-        val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        val request = Request.Builder().url(endpoint).post(body).build()
-
-        client.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val errMsg = try { JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw } catch (_: Exception) { raw }
-                "خطأ (${response.code}): $errMsg"
-            } else {
-                val cand = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
-                cand?.optJSONObject("content")?.optJSONArray("parts")
-                    ?.optJSONObject(0)?.optString("text") ?: "لم يصل رد واضح."
-            }
-        }
-    } catch (e: Exception) {
-        "تعذر الاتصال: ${e.localizedMessage}"
     }
+
+    var lastError = ""
+    for (model in models) {
+        try {
+            val json = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", partsArray)))
+            if (model.startsWith("gemini")) {
+                json.put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
+            }
+            val endpoint = listOf(
+                "https://", "generativelanguage", ".googleapis.com",
+                "/v1beta/models/", "$model:generateContent?key=", key
+            ).joinToString("")
+            val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val request = Request.Builder().url(endpoint).post(body).build()
+
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val reply = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
+                        ?.optJSONObject("content")?.optJSONArray("parts")
+                        ?.optJSONObject(0)?.optString("text")
+                    if (!reply.isNullOrBlank()) return reply
+                } else {
+                    val errMsg = try { JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw } catch (_: Exception) { raw }
+                    lastError = "خطأ (${response.code}): $errMsg"
+                }
+            }
+        } catch (e: Exception) {
+            lastError = "تعذر الاتصال: ${e.localizedMessage}"
+        }
+    }
+    return lastError.ifEmpty { "لم يصل رد من النماذج المتاحة حالياً." }
 }
+
 
 private fun selfUpgradeOnGithub(geminiKey: String, ghToken: String, repo: String, command: String): String {
     if (geminiKey.isEmpty() || ghToken.isEmpty() || !repo.contains("/")) {
