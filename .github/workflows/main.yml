@@ -17,7 +17,8 @@ jobs:
 
     steps:
       - name: Get source code
-      uses: actions/checkout@v4
+        uses: actions/checkout@v4
+
       - name: Prepare project structure
         run: |
           mkdir -p app/src/main/res/values
@@ -26,6 +27,7 @@ jobs:
           if ! grep -q "kotlin.plugin.compose" build.gradle.kts; then
             sed -i 's/id("org.jetbrains.kotlin.android") version "\([^"]*\)" apply false/id("org.jetbrains.kotlin.android") version "\1" apply false\n    id("org.jetbrains.kotlin.plugin.compose") version "\1" apply false/' build.gradle.kts
           fi
+
       - name: Install Java
         uses: actions/setup-java@v4
         with:
@@ -34,15 +36,15 @@ jobs:
 
       - name: Install Gradle
         run: |
-          curl -L https://services.gradle.org/distributions/gradle-8.9-bin.zip -o gradle.zip
+          curl -L https://gradle.org -o gradle.zip
           unzip -q gradle.zip
-          echo "$GITHUB_WORKSPACE/gradle-8.9/bin" >> "$GITHUB_PATH"
+          sudo mv gradle-8.9 /opt/gradle
 
-      - name: Build Android APK
-        run: gradle :app:assembleDebug
+      - name: Build Debug APK
+        run: /opt/gradle/bin/gradle assembleDebug
 
-      - name: Save APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Bestiati-APK
+          name: Bestiati-Debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
