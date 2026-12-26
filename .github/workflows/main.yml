@@ -21,7 +21,12 @@ jobs:
 
       - name: Prepare project structure
         run: |
+           - name: Prepare project structure
+        run: |
+          echo "android.useAndroidX=true" >> gradle.properties
           mkdir -p app/src/main/res/values
+          [ -f AndroidManifest.xml ] && cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+       mkdir -p app/src/main/res/values
           [ -f AndroidManifest.xml ] && cp AndroidManifest.xml app/src/main/AndroidManifest.xml
           [ -f strings.xml ] && cp strings.xml app/src/main/res/values/strings.xml
           if ! grep -q "kotlin.plugin.compose" build.gradle.kts; then
