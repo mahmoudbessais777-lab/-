@@ -621,20 +621,27 @@ private fun generateAiAvatar(key: String, prompt: String): Pair<Bitmap?, String>
         Pair(null, "خطأ في توليد المجسم: ${e.localizedMessage}")
     }
 }
-private fun askGeminiSmart(key: String, prompt: String, extra: String = ""): String {
+private fun askGeminiSmart(key: String, prompt: String, image: Bitmap? = null): String {
     if (key.isEmpty()) return "الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً."
     return try {
         val client = OkHttpClient()
-        val json = JSONObject()
-            .put(
-                "contents", JSONArray().put(
-                    JSONObject().put(
-                        "parts", JSONArray().put(
-                            JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt $extra")
-                        )
-                    )
+        val partsArray = JSONArray().put(
+            JSONObject().put("text", "أنت GIGI، مساعدة ذكية تتحدث باللهجة التونسية بلطف ووضوح. أجيبي بدقة: $prompt")
+        )
+        if (image != null) {
+            val stream = java.io.ByteArrayOutputStream()
+            image.compress(Bitmap.CompressFormat.PNG, 90, stream)
+            val imgB64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+            partsArray.put(
+                JSONObject().put(
+                    "inline_data", JSONObject()
+                        .put("mime_type", "image/png")
+                        .put("data", imgB64)
                 )
             )
+        }
+        val json = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts", partsArray)))
             .put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
 
         val endpoint = listOf(
