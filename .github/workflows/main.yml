@@ -34,14 +34,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install Gradle
-        run: |
-          curl -L https://gradle.org -o gradle.zip
-          unzip -q gradle.zip
-          sudo mv gradle-8.9 /opt/gradle
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Build Debug APK
-        run: /opt/gradle/bin/gradle assembleDebug
+        run: gradle assembleDebug
+
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
