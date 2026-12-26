@@ -599,37 +599,28 @@ class FloatingGigiService : Service() {
         super.onDestroy()
     }
 }
-private fun generateAiAvatar(context: Context, key: String, prompt: String): Pair<Boolean, String> {
-    if (key.isEmpty()) return Pair(false, "الرجاء إدخال مفتاح Gemini API أولاً.")
+private fun generateAiAvatar(key: String, prompt: String): Pair<Bitmap?, String> {
     return try {
         val client = OkHttpClient()
         val desc = prompt.removePrefix("مجسم:").trim()
-        val fullPrompt = "3D character avatar isolated on pure solid white background, full body standing, cute style: $desc"
-        val json = JSONObject().put("instances", JSONArray().put(JSONObject().put("prompt", fullPrompt)))
-            .put("parameters", JSONObject().put("sampleCount", 1))
-        val url = listOf("https://", "generativelanguage", ".googleapis.com", "/v1beta/models/", "imagen-3.0-generate-002:predict?key=", key).joinToString("")
-        val req = Request.Builder().url(url).post(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+        val encoded = java.net.URLEncoder.encode(
+            "3d cute character avatar full body standing isolated on pure solid white background, $desc",
+            "UTF-8"
+        )
+        val url = listOf("https://", "image.pollinations", ".ai/prompt/", encoded, "?width=512&height=768&nologo=true").joinToString("")
+        val req = Request.Builder().url(url).get().build()
         client.newCall(req).execute().use { res ->
-            val raw = res.body?.string().orEmpty()
-            if (!res.isSuccessful) return Pair(false, "تعذر توليد المجسم (${res.code}).")
-            val b64 = JSONObject(raw).optJSONArray("predictions")?.optJSONObject(0)?.optString("bytesBase64Encoded").orEmpty()
-            if (b64.isEmpty()) return Pair(false, "لم تصل صورة من الذكاء الاصطناعي.")
-            val bytes = Base64.decode(b64, Base64.DEFAULT)
-            val cleanBmp = removeWhiteBackground(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
-            FileOutputStream(File(context.filesDir, "gigi_avatar.png")).use { out ->
-                cleanBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
-            Pair(true, "تم توليد وتحديث مجسمك الجديد بالذكاء الاصطناعي وتفريغ خلفيته!")
+            if (!res.isSuccessful) return Pair(null, "تعذر توليد المجسم (${res.code}).")
+            val bytes = res.body?.bytes() ?: return Pair(null, "لم تصل صورة.")
+            val rawBmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: return Pair(null, "صيغة الصورة غير مدعومة.")
+            val cleanBmp = removeWhiteBackground(rawBmp)
+            Pair(cleanBmp, "تم توليد مجسمك الجديد مجاناً وتفريغ خلفيته!")
         }
     } catch (e: Exception) {
-        Pair(false, "خطأ في توليد المجسم: ${e.localizedMessage}")
+        Pair(null, "خطأ في توليد المجسم: ${e.localizedMessage}")
     }
 }
-
-
-
-
-
 
 
 
