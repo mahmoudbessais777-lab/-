@@ -1,13 +1,22 @@
 package com.bestiati.app
 
+import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.*
 import android.content.*
+import android.content.pm.ServiceInfo
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.view.*
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,7 +87,7 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
 
     val messages = remember {
         mutableStateListOf(
-            ChatMsg("أهلاً بك! أنا GIGI مساعدتك الذكية. يمكنك تفعيل الوضع العائم فوق الشاشة أو تخصيص صورتي من الأعلى.", false)
+            ChatMsg("أهلاً بك! اختر صورتك من الدائرة بالأعلى وسأحولها لمجسم 3D عائم بربع شاشة هاتفك.", false)
         )
     }
 
@@ -86,7 +95,6 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
         val file = File(context.filesDir, "gigi_avatar.png")
         if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
     }
-
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri?.let {
             context.contentResolver.openInputStream(it)?.use { input ->
@@ -101,6 +109,38 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
 
     val scope = rememberCoroutineScope()
 
+    fun sendPrompt(prompt: String) {
+        if (prompt.isNotEmpty() && !isLoading) {
+            messages.add(ChatMsg(prompt, true))
+            isLoading = true
+            scope.launch {
+                val reply = withContext(Dispatchers.IO) {
+                    askGemini(apiKey.trim(), prompt)
+                }
+                messages.add(ChatMsg(reply, false))
+                onSpeak(reply)
+                isLoading = false
+            }
+        }
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) sendPrompt(spoken)
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-TN")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث الآن مع GIGI...")
+            }
+            try { voiceLauncher.launch(intent) } catch (_: Exception) {}
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -135,8 +175,8 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("GIGI", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("اضغط على الصورة لتغيير المجسم", color = Color(0xFF94A1B2), fontSize = 11.sp)
+                        Text("GIGI 3D", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("اضغط الدائرة لاختيار صورتك", color = Color(0xFF94A1B2), fontSize = 11.sp)
                     }
                 }
 
@@ -161,7 +201,7 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F5AF0)),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Text("الوضع العائم", fontSize = 12.sp, color = Color.White)
+                        Text("مجسم 3D عائم", fontSize = 12.sp, color = Color.White)
                     }
 
                     OutlinedButton(
@@ -216,6 +256,7 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
             }
+
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -248,13 +289,21 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
                     }
                 }
             }
-
             Spacer(Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Button(
+                    onClick = { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53170)),
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Text("🎤", fontSize = 18.sp)
+                }
+                Spacer(Modifier.width(6.dp))
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
@@ -266,22 +315,12 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
                         unfocusedTextColor = Color.White
                     )
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = {
-                        val prompt = inputText.trim()
-                        if (prompt.isNotEmpty() && !isLoading) {
-                            messages.add(ChatMsg(prompt, true))
-                            inputText = ""
-                            isLoading = true
-                            scope.launch {
-                                val reply = withContext(Dispatchers.IO) {
-                                    askGemini(apiKey.trim(), prompt)
-                                }
-                                messages.add(ChatMsg(reply, false))
-                                isLoading = false
-                            }
-                        }
+                        val p = inputText.trim()
+                        inputText = ""
+                        sendPrompt(p)
                     },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2CB67D))
@@ -292,6 +331,7 @@ fun GigiAppScreen(onSpeak: (String) -> Unit) {
         }
     }
 }
+
 private fun askGemini(key: String, prompt: String): String {
     if (key.isEmpty()) return "الرجاء إدخال مفتاح Gemini API من الإعدادات أولاً."
     return try {
@@ -310,7 +350,7 @@ private fun askGemini(key: String, prompt: String): String {
             "generativelanguage",
             ".googleapis.com",
             "/v1beta/models/",
-            "gemini-2.5-flash:generateContent?key=",
+            "gemini-3.5-flash-lite:generateContent?key=",
             key
         ).joinToString("")
 
@@ -335,9 +375,10 @@ private fun askGemini(key: String, prompt: String): String {
         "تعذر الاتصال: ${e.localizedMessage}"
     }
 }
+
 class FloatingGigiService : Service() {
     private var windowManager: WindowManager? = null
-    private var floatingView: ImageView? = null
+    private var floatingContainer: FrameLayout? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -346,14 +387,47 @@ class FloatingGigiService : Service() {
         startForegroundNotification()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
-        val imageView = ImageView(this)
-        val avatarFile = File(filesDir, "gigi_avatar.png")
-        if (avatarFile.exists()) {
-            imageView.setImageBitmap(BitmapFactory.decodeFile(avatarFile.absolutePath))
-        } else {
-            imageView.setImageResource(android.R.drawable.sym_def_app_icon)
+        val metrics = resources.displayMetrics
+        val boxWidth = (metrics.widthPixels * 0.45).toInt()
+        val boxHeight = (metrics.heightPixels * 0.25).toInt()
+
+        val container = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#CC161B22"))
+                cornerRadius = 48f
+                setStroke(6, android.graphics.Color.parseColor("#7F5AF0"))
+            }
+            clipToOutline = true
+            elevation = 24f
+            cameraDistance = 8000 * metrics.density
         }
-        imageView.scaleType = ImageView.ScaleType.CENTER_CROP
+        val imageView = ImageView(this).apply {
+            val avatarFile = File(filesDir, "gigi_avatar.png")
+            if (avatarFile.exists()) {
+                setImageBitmap(BitmapFactory.decodeFile(avatarFile.absolutePath))
+            } else {
+                setImageResource(android.R.drawable.sym_def_app_icon)
+            }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        container.addView(imageView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        ObjectAnimator.ofPropertyValuesHolder(
+            container,
+            PropertyValuesHolder.ofFloat(View.ROTATION_Y, -10f, 10f),
+            PropertyValuesHolder.ofFloat(View.ROTATION_X, -5f, 5f),
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 0.97f, 1.03f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.97f, 1.03f)
+        ).apply {
+            duration = 2800
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
 
         val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -363,14 +437,14 @@ class FloatingGigiService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            180, 180,
+            boxWidth, boxHeight,
             layoutFlag,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 100
-            y = 300
+            x = 40
+            y = 200
         }
 
         val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -383,7 +457,7 @@ class FloatingGigiService : Service() {
             }
         })
 
-        imageView.setOnTouchListener(object : View.OnTouchListener {
+        container.setOnTouchListener(object : View.OnTouchListener {
             private var initialX = 0
             private var initialY = 0
             private var initialTouchX = 0f
@@ -400,9 +474,13 @@ class FloatingGigiService : Service() {
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        params.x = initialX + (event.rawX - initialTouchX).toInt()
-                        params.y = initialY + (event.rawY - initialTouchY).toInt()
-                        windowManager?.updateViewLayout(imageView, params)
+                        val dx = event.rawX - initialTouchX
+                        val dy = event.rawY - initialTouchY
+                        params.x = initialX + dx.toInt()
+                        params.y = initialY + dy.toInt()
+                        container.rotationY = (dx / 15f).coerceIn(-25f, 25f)
+                        container.rotationX = (-dy / 15f).coerceIn(-25f, 25f)
+                        windowManager?.updateViewLayout(container, params)
                         return true
                     }
                 }
@@ -410,34 +488,38 @@ class FloatingGigiService : Service() {
             }
         })
 
-        floatingView = imageView
-        windowManager?.addView(imageView, params)
+        floatingContainer = container
+        windowManager?.addView(container, params)
     }
 
     private fun startForegroundNotification() {
         val channelId = "gigi_overlay_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(channelId, "GIGI Floating", NotificationManager.IMPORTANCE_LOW)
+            val channel = NotificationChannel(channelId, "GIGI 3D Floating", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, channelId)
-                .setContentTitle("GIGI نشطة على الشاشة")
+                .setContentTitle("GIGI 3D نشطة على الشاشة")
                 .setContentText("انقر مرتين على المجسم لفتح المحادثة")
                 .setSmallIcon(android.R.drawable.sym_def_app_icon)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("GIGI نشطة")
+                .setContentTitle("GIGI 3D")
                 .setSmallIcon(android.R.drawable.sym_def_app_icon)
                 .build()
         }
-        startForeground(1, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     override fun onDestroy() {
-        floatingView?.let { windowManager?.removeView(it) }
+        floatingContainer?.let { windowManager?.removeView(it) }
         super.onDestroy()
     }
 }
