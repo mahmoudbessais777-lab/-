@@ -1,29 +1,68 @@
-# بصديقتي — Android starter
+# GIGI AI v1.10 — Mahmoud build
 
-مشروع Android أولي قابل للتوسعة، مع واجهة عربية، محادثة عبر Gemini API، إدخال صوتي عبر خدمة Android، قراءة الرد صوتياً، وحفظ مفتاح Gemini محلياً باستخدام AndroidX Security Crypto.
+This is the Android project source. **The files in this archive are already at the project root**: `settings.gradle.kts`, `build.gradle.kts`, `app/`, and `.github/` must be placed directly in the root of the GitHub repository. Do not upload an old nested `--main/` project or leave a second Android project beside it.
 
-## مهم قبل الاستعمال
-- هذه نسخة بداية عملية وليست المنتج النهائي المتكامل.
-- يلزم مفتاح Gemini API من المستخدم. الحصة المجانية وشروطها تتغير حسب البلد والحساب؛ لا توجد ضمانة أن كل استعمال مجاني.
-- لا يوجد اتصال تلقائي بـ OpenAI أو Claude لأن استعمال واجهاتهم قد يكون مدفوعاً. لا تُرسل أي طلب مدفوع.
-- الشخصية المصوّرة ليست بعد مجسّماً ثلاثي الأبعاد متحركاً. يلزم لاحقاً ملف نموذج 3D حقيقي (مثل GLB/VRM) بهيكل وحركات وتعابير وجه.
-- لم يتم تفعيل Accessibility أو التحكم في تطبيقات الهاتف، ولا التحكم في Windows. هذا مقصود لتفادي منح صلاحيات حساسة قبل إضافة موافقات واضحة.
-- التحديث الذاتي هنا ليس مفعّلاً: يمكن تطوير التطبيق تدريجياً، لكن أي تحديث APK يجب أن يراجعه المستخدم ويوافق على تثبيته.
+## What is in this build
 
-## البناء عبر GitHub
-1. أنشئ مستودع GitHub جديداً باسم `bestiati-android`.
-2. فك ضغط الملف وارفع **محتويات** المجلد إلى المستودع (وليس ملف ZIP وحده).
-3. افتح تبويب **Actions** وشغّل `Build Android APK` أو ادفع commit جديداً.
-4. بعد نجاح البناء، افتح نتيجة التشغيل ونزّل Artifact باسم `bestiati-debug-apk`.
-5. فك ضغط Artifact وثبّت APK على هاتف Android. قد يطلب الهاتف السماح بالتثبيت من مصدر خارجي.
+- The Settings panel is closed by default so Google, YouTube and Multi-AI remain visible on first launch. If the Gemini key is missing, a small setup prompt links to Settings instead of covering the home screen.
+- The GitHub release repository defaults to `mahmoudbessais777-lab/-`; an old incomplete value ending in `/` is corrected automatically.
 
-## البناء محلياً
-يتطلب JDK 17 وAndroid SDK وGradle 8.9 أو أحدث:
-`gradle :app:assembleDebug`
+- Persistent, always-visible quick access buttons for **Google**, **YouTube**, and **Multi-AI** immediately below the app header.
+- Multi-AI directory with web entry points for Gemini, ChatGPT, Claude, Copilot, Perplexity, Poe, Hugging Face, Mistral, DeepSeek, Meta AI, Grok, You.com, Banana AI, Nano Banana/Gemini, image tools, 3D tools, video and voice tools.
+- Gemini text and image requests from the app using `gemini-3.8-flash` with `gemini-3.5-flash-lite` fallback. The request includes the attached image bytes; image loading is downsampled to reduce memory use on phones with limited RAM.
+- Google Search grounding for web-search prompts.
+- GIGI identity prompt: the assistant identifies as GIGI AI and treats provider/model names as tools, not its identity.
+- Optional Meshy Image-to-3D workflow and GLB viewer. Meshy requires its own API key and available credits; Gemini alone does not create a GLB.
+- Encrypted local storage for Gemini/Meshy keys and the last 150 text messages. Empty key fields preserve saved keys; key fields are masked in Settings.
+- App API traffic (Gemini and Meshy) is bound to a validated Wi-Fi network; if Wi-Fi is unavailable, those calls stop rather than switching to mobile data. Daily discovery is also Wi-Fi-only. External browser/apps launched by Google, YouTube, or AI-site buttons are governed by Android and those apps, not by this in-app network binding.
+- Daily Wi-Fi-only discovery worker and notification, if enabled by the user.
+- GIGI's approved transparent PNG avatar in `app/src/main/assets/gigi_avatar.png`.
+- App identity remains `com.bestiati.app`; version is `1.10` / versionCode `11`.
+- Optional in-app GitHub release checker: set the public repository as `owner/repo` in Settings. When stable signing secrets are configured, CI publishes the signed APK as GitHub Release `v1.10`; the app can check that release and open its APK download.
 
-## الملفات
-- `app/`: تطبيق Android Kotlin + Jetpack Compose.
-- `.github/workflows/build-apk.yml`: بناء APK تلقائياً ورفعه كـ Artifact.
+## Important capability boundaries
 
-## الخصوصية والأمان
-مفتاح Gemini يُحفظ محلياً مشفّراً على الجهاز. لا تضع المفاتيح في GitHub أو داخل ملفات المصدر. طلبات المحادثة تُرسل إلى Google Gemini عند إدخال مفتاح وإرسال رسالة، لذلك لا ترسل معلومات حساسة.
+- Google, YouTube, and Multi-AI buttons open the relevant websites/apps. The directory does not secretly log in, bypass CAPTCHAs, or combine other websites' free quotas into one API.
+- ChatGPT Free and other consumer website plans cannot be treated as a free API by this Android app. Use their official app/site or a separately available API under its own terms.
+- The current built-in model API path is Gemini. Other providers are available as official web destinations unless a provider-specific API is separately configured and implemented.
+- Meshy image-to-3D, rigging, and retexturing are separate operations and can consume separate credits. Retexturing changes surface appearance; it does not guarantee independent removable clothing pieces or a fully editable garment rig.
+- The supplied avatar is a transparent PNG reference image, not a rigged GLB. A real animated 3D character must be generated by a 3D service and successfully downloaded as GLB.
+- Daily discovery is periodic background work. Android may delay periodic work for battery/network scheduling; it is not guaranteed to run at an exact 24-hour timestamp.
+
+## Upload to GitHub correctly
+
+1. Download and extract this ZIP.
+2. Open the extracted folder. You should see `settings.gradle.kts`, `build.gradle.kts`, `app/`, and `.github/` immediately.
+3. Upload/replace those contents at the **root** of the existing GitHub repository. Do not upload the enclosing folder as a subfolder. Remove obsolete duplicate project files/folders from the repository root so Actions cannot build an older source tree.
+4. Use repository `mahmoudbessais777-lab/-`. Open **Actions → GIGI Android CI → Run workflow**.
+5. Check that the workflow log says `Verified GIGI AI v1.9 at repository root.` and that the debug artifact is named `GIGI-AI-v1.10-debug`.
+
+## Updating without reinstalling
+
+Android only installs an update over an existing app when the package ID and signing certificate match and the new versionCode is higher. This build keeps `com.bestiati.app` and raises versionCode to 10.
+
+For repeatable signed updates, configure these GitHub Actions repository secrets once:
+
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+The workflow creates `GIGI-AI-v1.10-release-update` and publishes the signed APK as GitHub Release `v1.10`. Keep the keystore and passwords private and backed up. Never commit the keystore or API keys to the repository.
+
+**Important migration warning:** if the APK currently installed on the phone was signed with a temporary GitHub Actions debug keystore, a later runner cannot reproduce that private key. In that case Android will reject an in-place update signed with a different key. Do not uninstall the current app until you have verified the new APK's signer and backed up any information you need. The Gemini key and existing `gh_repo` migration from the old `gigi_prefs` store is included, but Android app data cannot be carried across an uninstall unless exported first.
+
+## Local build
+
+Requires JDK 21 and Gradle 8.14.3:
+
+```bash
+gradle --no-daemon clean :app:assembleDebug
+```
+
+The CI workflow builds the APK. A successful ZIP check is not the same as a successful Android compile; rely on the GitHub Actions build result before installing.
+
+
+## Why the previous phone build did not change
+
+The GitHub `main` branch previously still contained the starter `MainActivity.kt` and a workflow that copied the obsolete root-level `AndroidManifest.xml` into `app/src/main`. Earlier `GIGI-AI-*.zip` files were uploaded as ZIP attachments at the repository root; GitHub Actions does not extract or build source files from those ZIP attachments. This archive contains the actual project files at the repository root. Replace the repository's `app/`, `.github/workflows/main.yml`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, and `README.md` with these extracted contents. Do not upload this ZIP as a single file.
